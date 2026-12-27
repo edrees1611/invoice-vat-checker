@@ -36,6 +36,7 @@ photos = st.file_uploader("ارفع صور الفواتير", type=["png", "jpg"
 if photos:
     client = genai.Client()
     rows = []
+    seen = {}
 
     for photo in photos:
         photo_text = base64.b64encode(photo.getvalue()).decode()
@@ -71,6 +72,13 @@ if photos:
             row["الضريبة"] = vat
             row["شامل"] = total
             row["النتيجة"], row["السبب"] = check(net, vat, total, vat_number)
+
+            key = (vat_number, row["رقم الفاتورة"])
+            if key in seen and "None" not in key:
+                row["النتيجة"] = "🔁 مكررة"
+                row["السبب"] = f"نفس الفاتورة في {seen[key]}"
+            else:
+                seen[key] = photo.name
 
         except (ValueError, TypeError, KeyError):
             row["النتيجة"] = "🟡 راجعها"
