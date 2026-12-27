@@ -73,7 +73,7 @@ if photos:
             row["شامل"] = total
             row["النتيجة"], row["السبب"] = check(net, vat, total, vat_number)
 
-            key = (vat_number, row["رقم الفاتورة"])
+            key = (row["رقم الفاتورة"], str(data["date"]), total)
             if key in seen and "None" not in key:
                 row["النتيجة"] = "🔁 مكررة"
                 row["السبب"] = f"نفس الفاتورة في {seen[key]}"
