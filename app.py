@@ -1,8 +1,32 @@
 import base64
 import io
+import json
 import pandas as pd
 import streamlit as st
 from google import genai
+
+PROMPT = """Read this Saudi purchase invoice and reply with JSON only, using these keys:
+date (YYYY-MM-DD), invoice_number, vat_number (the SELLER's VAT number), supplier,
+amount (before discount and VAT), discount (0 if none), vat, total (with VAT).
+Copy the values exactly as printed. Do not calculate, correct or guess.
+Write amounts as numbers without thousands separators.
+If a value is missing or hard to read, use null."""
+
+COLUMNS = ["الملف", "التاريخ", "رقم الفاتورة", "الرقم الضريبي", "اسم المورد", "المبلغ قبل",
+           "الخصم", "المبلغ الخاضع", "الضريبة", "شامل", "النتيجة", "السبب"]
+
+
+def check(net, vat, total, vat_number):
+    correct = round(net * 0.15, 2)
+
+    if abs(net + vat - total) > 0.05:
+        return "🟡 راجعها", "المبلغ والضريبة لا يساويان الإجمالي"
+    if abs(vat - correct) > 0.05:
+        return "❌ اطلب فاتورة معدلة", f"الضريبة الصحيحة {correct}"
+    if len(vat_number) != 15 or vat_number[0] != "3" or vat_number[-1] != "3":
+        return "🟡 راجعها", "شكل الرقم الضريبي غير صحيح"
+    return "✅ سجّلها", ""
+
 
 st.title("فاحص ضريبة الفواتير")
 st.warning("نسخة تجريبية: ارفع فواتير وهمية فقط، ولا ترفع فواتير حقيقية")
@@ -19,43 +43,44 @@ if photos:
         answer = client.interactions.create(
             model="gemini-3.5-flash-lite",
             input=[
-                {"type": "text", "text": "Reply with three numbers only: the total BEFORE VAT, the VAT, then the total WITH VAT. Copy them from the invoice, do not calculate or guess. No thousands separators. Example: 100,15,115. If any of the three is hard to read, reply with one word only: UNCLEAR"},
+                {"type": "text", "text": PROMPT},
                 {"type": "image", "data": photo_text, "mime_type": photo.type}
             ]
         )
 
+        row = {"الملف": photo.name}
+
         try:
-            parts = answer.output_text.split(",")
-            amount = float(parts[0])
-            vat = float(parts[1])
-            total = float(parts[2])
-            correct = round(amount * 0.15, 2)
+            text = answer.output_text
+            data = json.loads(text[text.find("{"):text.rfind("}") + 1])
 
-            if round(amount + vat, 2) != total:
-                result = "🟡 راجعها"
-            elif vat == correct:
-                result = "✅ صحيحة"
-            else:
-                result = "❌ غلط"
+            amount = float(data["amount"])
+            discount = float(data["discount"] or 0)
+            vat = float(data["vat"])
+            total = float(data["total"])
+            net = round(amount - discount, 2)
+            vat_number = str(data["vat_number"])
 
-        except (ValueError, IndexError):
-            amount = None
-            vat = None
-            total = None
-            correct = None
-            result = "🟡 راجعها"
+            row["التاريخ"] = data["date"]
+            row["رقم الفاتورة"] = str(data["invoice_number"])
+            row["الرقم الضريبي"] = vat_number
+            row["اسم المورد"] = data["supplier"]
+            row["المبلغ قبل"] = amount
+            row["الخصم"] = discount
+            row["المبلغ الخاضع"] = net
+            row["الضريبة"] = vat
+            row["شامل"] = total
+            row["النتيجة"], row["السبب"] = check(net, vat, total, vat_number)
 
-        rows.append({
-            "الفاتورة": photo.name,
-            "المبلغ": amount,
-            "الضريبة": vat,
-            "الإجمالي": total,
-            "الضريبة الصحيحة": correct,
-            "النتيجة": result
-        })
+        except (ValueError, TypeError, KeyError):
+            row["النتيجة"] = "🟡 راجعها"
+            row["السبب"] = "الصورة غير واضحة أو فيها بيانات ناقصة"
 
-    st.dataframe(rows)
+        rows.append(row)
+
+    table = pd.DataFrame(rows, columns=COLUMNS)
+    st.dataframe(table)
 
     file = io.BytesIO()
-    pd.DataFrame(rows).to_excel(file, index=False)
+    table.to_excel(file, index=False)
     st.download_button("تحميل ملف Excel", file.getvalue(), "invoices.xlsx", on_click="ignore")
