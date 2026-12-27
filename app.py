@@ -1,4 +1,6 @@
 import base64
+import io
+import pandas as pd
 import streamlit as st
 from google import genai
 
@@ -53,3 +55,7 @@ if photos:
         })
 
     st.dataframe(rows)
+
+    file = io.BytesIO()
+    pd.DataFrame(rows).to_excel(file, index=False)
+    st.download_button("تحميل ملف Excel", file.getvalue(), "invoices.xlsx", on_click="ignore")
